@@ -137,6 +137,20 @@
     .scroll-x::-webkit-scrollbar-thumb{ background:#DCD3C4;border:none;border-radius:8px }
     .fade-in{ animation:fade .35s ease both }
     @keyframes fade{ from{opacity:0;transform:translateY(6px)} to{opacity:1;transform:none} }
+    /* ===== 手機字體適性放大（基底 16px，並上調 Tailwind 固定 px 小字） ===== */
+    html body { font-size:16px; line-height:1.55; }
+    html body .text-sm { font-size:15px; line-height:1.5rem; }
+    html body .text-\[10px\]   { font-size:11.5px; }
+    html body .text-\[11px\]   { font-size:12.5px; }
+    html body .text-\[11\.5px\] { font-size:13px; }
+    html body .text-\[12px\]   { font-size:13.5px; }
+    html body .text-\[12\.5px\] { font-size:14px; }
+    html body .text-\[13px\]   { font-size:14.5px; }
+    html body .text-\[13\.5px\] { font-size:15px; }
+    /* 表單欄位 16px：同時避免 iOS Safari 聚焦時自動縮放 */
+    html body input, html body select, html body textarea { font-size:16px; }
+    .no-select { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+    .fab-safe { right:max(1.25rem, env(safe-area-inset-right)); bottom:max(1.25rem, env(safe-area-inset-bottom)); }
     .pop-in{ animation:pop .2s ease both }
     @keyframes pop{ from{opacity:0;transform:scale(.97)} to{opacity:1;transform:none} }
   </style>
@@ -355,6 +369,7 @@
       '購物': { icon: 'ShoppingBag', color: '#B8997A', bg:'#F0E7DA' },
       '住宿': { icon: 'BedDouble',   color: '#7C8AA0', bg:'#E2E6EE' },
       '景點': { icon: 'Ticket',      color: '#A08AA0', bg:'#EBE3EB' },
+      '娛樂': { icon: 'Gamepad2',    color: '#6F9A9A', bg:'#E0EBEA' },
       '其他': { icon: 'MoreHorizontal', color:'#8A837A', bg:'#EAE6DF' },
     };
 
@@ -652,20 +667,93 @@
       );
     }
 
-    /* ---------- 交通方塊（垂直堆疊 · 可拖曳排序 · 多段獨立節點） ---------- */
-    function TransportBlock({ transports, onAdd, onEdit, onRemove, onReorder }) {
-      const list = transports || [];
+    /* ---------- 整塊拖曳排序 Hook（桌機 HTML5 Drag & Drop ＋ 手機長按拖曳） ----------
+       用法：const sort = useSortable(groupId, (from, to)=>...); 元素展開 {...sort.bind(i)} 即可。
+       group 用來避免「交通」與「行程」兩種清單互相誤放。 */
+    const SORT = { group: null };
+    function useSortable(group, onReorder) {
       const [dragIdx, setDragIdx] = useState(null);
       const [overIdx, setOverIdx] = useState(null);
+      const st = useRef({});
+      const cb = useRef(onReorder);
+      cb.current = onReorder;
 
-      const handleDrop = (e, toIdx) => {
-        // 以 dataTransfer 攜帶來源索引，較不依賴尚未 commit 的 state（穩健）
-        let from = dragIdx;
-        const dt = parseInt((e.dataTransfer && e.dataTransfer.getData('text/plain')) || '', 10);
-        if (!isNaN(dt)) from = dt;
-        if (from != null && from !== toIdx) onReorder(from, toIdx);
-        setDragIdx(null); setOverIdx(null);
-      };
+      const reset = () => { setDragIdx(null); setOverIdx(null); SORT.group = null; st.current = {}; };
+
+      const bind = (i) => ({
+        draggable: true,
+        'data-sort-group': group,
+        'data-sort-idx': i,
+        onDragStart: (e) => {
+          if (st.current.active) { e.preventDefault(); return; } // 觸控拖曳進行中，不啟用原生拖曳
+          SORT.group = group; st.current = { from: i };
+          setDragIdx(i);
+          e.dataTransfer.effectAllowed = 'move';
+          try { e.dataTransfer.setData('text/plain', String(i)); } catch (_) {}
+        },
+        onDragOver: (e) => {
+          if (SORT.group !== group) return;
+          e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+          setOverIdx(o => (o === i ? o : i));
+        },
+        onDrop: (e) => {
+          if (SORT.group !== group) return;
+          e.preventDefault();
+          const from = st.current.from;
+          if (from != null && from !== i) cb.current(from, i);
+          reset();
+        },
+        onDragEnd: reset,
+        // ---- 手機：長按 350ms 進入拖曳，滑動到目標後放開 ----
+        onTouchStart: (e) => {
+          if (e.target.closest && e.target.closest('button,a,input,select,textarea')) return;
+          const t = e.touches[0];
+          const s = { from: i, over: i, sx: t.clientX, sy: t.clientY, active: false, timer: null };
+          st.current = s;
+          const onMove = (ev) => {
+            const p = ev.touches[0];
+            if (!s.active) {
+              if (Math.abs(p.clientX - s.sx) > 8 || Math.abs(p.clientY - s.sy) > 8) cleanup();
+              return;
+            }
+            ev.preventDefault(); // 拖曳中鎖住頁面捲動
+            const el = document.elementFromPoint(p.clientX, p.clientY);
+            const tgt = el && el.closest && el.closest('[data-sort-group="' + group + '"]');
+            if (tgt) {
+              const idx = parseInt(tgt.getAttribute('data-sort-idx'), 10);
+              if (!isNaN(idx) && idx !== s.over) { s.over = idx; setOverIdx(idx); }
+            }
+          };
+          const onEnd = () => {
+            const wasActive = s.active;
+            cleanup();
+            if (wasActive && s.from !== s.over) cb.current(s.from, s.over);
+            if (wasActive) reset();
+          };
+          function cleanup() {
+            clearTimeout(s.timer);
+            document.removeEventListener('touchmove', onMove);
+            document.removeEventListener('touchend', onEnd);
+            document.removeEventListener('touchcancel', onEnd);
+          }
+          document.addEventListener('touchmove', onMove, { passive: false });
+          document.addEventListener('touchend', onEnd);
+          document.addEventListener('touchcancel', onEnd);
+          s.timer = setTimeout(() => {
+            s.active = true;
+            setDragIdx(i);
+            try { navigator.vibrate && navigator.vibrate(15); } catch (_) {}
+          }, 350);
+        },
+      });
+      return { dragIdx, overIdx, bind };
+    }
+
+    /* ---------- 交通方塊（垂直堆疊 · 整塊可拖曳排序 · 多段獨立節點） ---------- */
+    function TransportBlock({ transports, itemId, onAdd, onAddItem, onEdit, onRemove, onReorder }) {
+      const list = transports || [];
+      const sort = useSortable('tr-' + itemId, onReorder);
+      const dragIdx = sort.dragIdx, overIdx = sort.overIdx;
 
       return (
         <div className="grid grid-cols-[20px_1fr] gap-3">
@@ -675,33 +763,41 @@
           <div className="py-1.5 space-y-1.5">
             {list.map((tr, i) => (
               <div key={tr.id}
-                draggable
-                onDragStart={(e)=>{ setDragIdx(i); e.dataTransfer.effectAllowed='move'; try{ e.dataTransfer.setData('text/plain', String(i)); }catch(_){} }}
-                onDragOver={(e)=>{ e.preventDefault(); e.dataTransfer.dropEffect='move'; if(overIdx!==i) setOverIdx(i); }}
-                onDrop={(e)=>{ e.preventDefault(); handleDrop(e, i); }}
-                onDragEnd={()=>{ setDragIdx(null); setOverIdx(null); }}
-                className={"flex items-center gap-2 rounded-xl border bg-sand-100 pl-1.5 pr-1 py-1.5 text-[12.5px] text-ink-600 shadow-sm transition " +
+                {...sort.bind(i)}
+                title="按住整塊可拖曳排序"
+                className={"no-select cursor-grab active:cursor-grabbing rounded-xl border bg-sand-100 pl-2.5 pr-1 py-1.5 text-[12.5px] text-ink-600 shadow-sm transition " +
                   (dragIdx===i ? "opacity-40 scale-[0.99] " : "") +
                   (overIdx===i && dragIdx!=null && dragIdx!==i ? "border-sage-400 ring-2 ring-sage-400/40 " : "border-sand-300 ")}>
-                <span className="cursor-grab active:cursor-grabbing text-ink-500/40 shrink-0" title="按住拖曳可排序">
-                  <Icon name="GripVertical" size={15} />
-                </span>
-                <Icon name={transportIcon(tr.mode)} size={15} strokeWidth={2} className="text-sage-600 shrink-0" />
-                <div className="flex-1 min-w-0">
-                  <span className="font-medium">{tr.mode}</span>
-                  <span className="mx-1 text-sand-300">·</span>
-                  <span>{tr.duration}</span>
+                <div className="flex items-center gap-2">
+                  <Icon name={transportIcon(tr.mode)} size={15} strokeWidth={2} className="text-sage-600 shrink-0" />
+                  <div className="flex-1 min-w-0">
+                    <span className="font-medium">{tr.mode}</span>
+                    <span className="mx-1 text-sand-300">·</span>
+                    <span>{tr.duration}</span>
+                  </div>
+                  <button type="button" onClick={()=>onEdit(tr)} title="編輯交通"
+                    className="p-1.5 text-ink-500/50 hover:text-sage-700 rounded transition"><Icon name="Pencil" size={14} /></button>
+                  <button type="button" onClick={()=>onRemove(tr.id)} title="刪除交通"
+                    className="p-1.5 text-ink-500/50 hover:text-clay-500 rounded transition"><Icon name="Trash2" size={14} /></button>
                 </div>
-                <button type="button" onClick={()=>onEdit(tr)} title="編輯交通"
-                  className="p-1 text-ink-500/50 hover:text-sage-700 rounded transition"><Icon name="Pencil" size={13} /></button>
-                <button type="button" onClick={()=>onRemove(tr.id)} title="刪除交通"
-                  className="p-1 text-ink-500/50 hover:text-clay-500 rounded transition"><Icon name="Trash2" size={13} /></button>
+                {tr.note && (
+                  <div className="mt-1 mr-1.5 flex items-start gap-1 text-[12px] text-ink-500 leading-snug">
+                    <Icon name="Info" size={13} className="text-oat-500 mt-0.5 shrink-0" />
+                    <span className="break-words min-w-0 whitespace-pre-wrap">{tr.note}</span>
+                  </div>
+                )}
               </div>
             ))}
-            <button type="button" onClick={onAdd}
-              className="inline-flex items-center gap-1 rounded-full border border-dashed border-sand-300 px-2.5 py-1 text-[11.5px] text-ink-500 hover:text-sage-700 hover:border-sage-400 hover:bg-sand-50 transition">
-              <Icon name="Plus" size={12} strokeWidth={2.4} /> 新增交通
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={onAdd}
+                className="inline-flex items-center gap-1 rounded-full border border-dashed border-sand-300 px-2.5 py-1 text-[11.5px] text-ink-500 hover:text-sage-700 hover:border-sage-400 hover:bg-sand-50 transition">
+                <Icon name="Plus" size={12} strokeWidth={2.4} /> 新增交通
+              </button>
+              <button type="button" onClick={onAddItem}
+                className="inline-flex items-center gap-1 rounded-full border border-dashed border-sage-400/70 bg-sage-500/5 px-2.5 py-1 text-[11.5px] text-sage-700 hover:bg-sage-500/15 transition">
+                <Icon name="MapPinPlus" size={12} strokeWidth={2.2} /> 新增行程
+              </button>
+            </div>
           </div>
         </div>
       );
@@ -718,13 +814,14 @@
       const [mode, setMode] = useState(initial ? initial.mode : '步行');
       const [durValue, setDurValue] = useState(initDur.value);
       const [durUnit, setDurUnit] = useState(initDur.unit);
+      const [note, setNote] = useState(initial && initial.note ? initial.note : '');
       const [error, setError] = useState('');
 
       const submit = (e) => {
         e.preventDefault();
         if (!mode) { setError('請選擇交通方式'); return; }
         const duration = durValue !== '' ? `${durValue} ${durUnit}` : '—';
-        onSave({ mode, duration });
+        onSave({ mode, duration, note: note.trim() });
       };
 
       const inputCls = "w-full rounded-xl border border-sand-200 bg-sand-50/50 px-3.5 py-2.5 text-sm text-ink-800 placeholder:text-ink-500/50 focus:outline-none focus:ring-2 focus:ring-sage-400/40 focus:border-sage-400 transition";
@@ -767,6 +864,12 @@
                   <option value="小時">小時</option>
                 </select>
               </div>
+            </div>
+
+            <div className="mt-4">
+              <label className="block text-[12px] text-ink-500 mb-1.5">備註（選填）</label>
+              <textarea className={inputCls + " resize-none"} rows="2" value={note}
+                onChange={e=>setNote(e.target.value)} placeholder="例如：月台 5、需劃位、車票資訊…" />
             </div>
 
             {error && (
@@ -911,17 +1014,8 @@
     function DayDetail({ day, index, onAddItem, onEditItem, onRemoveItem, onReorder,
                          onAddTransport, onEditTransport, onRemoveTransport, onReorderTransport }) {
       const wx = useDayWeather(day);
-      const [dragIdx, setDragIdx] = useState(null);
-      const [overIdx, setOverIdx] = useState(null);
-
-      const handleDrop = (e, toIdx) => {
-        // 優先由 dataTransfer 取得來源索引（不依賴尚未 commit 的 state，較穩健）
-        let from = dragIdx;
-        const dt = parseInt((e.dataTransfer && e.dataTransfer.getData('text/plain')) || '', 10);
-        if (!isNaN(dt)) from = dt;
-        if (from != null && from !== toIdx) onReorder(day.id, from, toIdx);
-        setDragIdx(null); setOverIdx(null);
-      };
+      const sort = useSortable('items', (from, to) => onReorder(day.id, from, to));
+      const dragIdx = sort.dragIdx, overIdx = sort.overIdx;
 
       return (
         <div className="fade-in rounded-3xl border border-sand-200 bg-white shadow-soft p-5 sm:p-6">
@@ -953,19 +1047,18 @@
                 {/* 交通方塊（可多段獨立節點）：顯示於前一張卡片與本卡片之間 */}
                 <TransportBlock
                   transports={it.transports}
+                  itemId={it.id}
                   onAdd={()=>onAddTransport(day.id, it.id)}
+                  onAddItem={()=>onAddItem(day.id, i)}
                   onEdit={(tr)=>onEditTransport(day.id, it.id, tr)}
                   onRemove={(trId)=>onRemoveTransport(day.id, it.id, trId)}
                   onReorder={(from, to)=>onReorderTransport(day.id, it.id, from, to)}
                 />
 
                 <div
-                  draggable
-                  onDragStart={(e)=>{ setDragIdx(i); e.dataTransfer.effectAllowed='move'; try{ e.dataTransfer.setData('text/plain', String(i)); }catch(_){} }}
-                  onDragOver={(e)=>{ e.preventDefault(); e.dataTransfer.dropEffect='move'; if(overIdx!==i) setOverIdx(i); }}
-                  onDrop={(e)=>{ e.preventDefault(); handleDrop(e, i); }}
-                  onDragEnd={()=>{ setDragIdx(null); setOverIdx(null); }}
-                  className={"group grid grid-cols-[20px_1fr] gap-3 transition " + (dragIdx===i ? "opacity-40" : "")}>
+                  {...sort.bind(i)}
+                  title="按住整張卡片可拖曳排序"
+                  className={"group no-select cursor-grab active:cursor-grabbing grid grid-cols-[20px_1fr] gap-3 transition " + (dragIdx===i ? "opacity-40" : "")}>
                   {/* 左側時間軸與節點 */}
                   <div className="relative flex justify-center">
                     <span className="absolute inset-y-0 w-px bg-sand-300" />
@@ -980,12 +1073,7 @@
                     <div className={"mt-1 rounded-2xl border bg-sand-50/50 p-4 transition " +
                       (overIdx===i && dragIdx!=null && dragIdx!==i ? "border-sage-400 ring-2 ring-sage-400/40" : "border-sand-200")}>
                       <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-start gap-2 min-w-0">
-                          <span className="mt-0.5 shrink-0 text-ink-500/40 cursor-grab active:cursor-grabbing" title="按住拖曳可排序">
-                            <Icon name="GripVertical" size={16} />
-                          </span>
-                          <div className="font-medium text-ink-800">{it.title}</div>
-                        </div>
+                        <div className="font-medium text-ink-800 min-w-0">{it.title}</div>
                         {/* 右上角：編輯 + 刪除 */}
                         <div className="flex items-center gap-0.5 shrink-0 -mt-1 -mr-1">
                           <button onClick={()=>onEditItem(day.id, it)}
@@ -1059,10 +1147,15 @@
         }
       }, [days]);
 
-      const addItem = (dayId, item) => {
-        setDays(ds => ds.map(d => d.id === dayId
-          ? { ...d, items: [...d.items, { id: uid(), transports: [], ...item }] }
-          : d));
+      // index 為數字 → 插入到該位置（任意節點中間）；未提供 → 加在當日最後
+      const addItem = (dayId, item, index) => {
+        setDays(ds => ds.map(d => {
+          if (d.id !== dayId) return d;
+          const items = [...d.items];
+          const at = typeof index === 'number' ? Math.max(0, Math.min(index, items.length)) : items.length;
+          items.splice(at, 0, { id: uid(), transports: [], ...item });
+          return { ...d, items };
+        }));
         setModal(null);
       };
 
@@ -1150,7 +1243,7 @@
               key={active.id}
               day={active}
               index={activeIndex}
-              onAddItem={(dayId)=>setModal({ dayId, item: null })}
+              onAddItem={(dayId, index)=>setModal({ dayId, item: null, index })}
               onEditItem={(dayId, item)=>setModal({ dayId, item })}
               onRemoveItem={removeItem}
               onReorder={reorderItems}
@@ -1176,7 +1269,7 @@
               onClose={()=>setModal(null)}
               onSubmit={(values)=> modal.item
                 ? updateItem(modalDay.id, modal.item.id, values)
-                : addItem(modalDay.id, values)}
+                : addItem(modalDay.id, values, modal.index)}
             />
           )}
 
@@ -1219,7 +1312,7 @@
       return src
         .map((d, i) => ({ value: d.date, weekday: d.weekday, dayNo: i, valid: isMMDD(d.date) }))
         .filter(x => x.valid)
-        .map(x => ({ value: x.value, label: `DAY ${x.dayNo} · ${x.value}（${x.weekday}）` }));
+        .map(x => ({ value: x.value, label: `${x.value}（${x.weekday}）` }));
     }
     function defaultExpenseDate(dates) {
       try {
@@ -1376,40 +1469,31 @@
       );
     }
 
-    /* ---------- AA 結算卡片 ---------- */
+    /* ---------- 拆帳結算卡片（僅顯示台幣；歐元消費依預設匯率自動折算） ---------- */
     function SettlementCard({ expenses }) {
-      const s = useMemo(() => computeSettlement(expenses), [expenses]);
-      const lineText = (res, fmt) => res.settle
-        ? `${res.settle.debtor} 應給 ${res.settle.creditor} ${fmt(res.settle.amt)}`
-        : '已結清，互不相欠';
+      const s = useMemo(() => computeSettlement(expenses).twd, [expenses]);
 
       return (
         <div className="rounded-3xl border border-sand-200 bg-white shadow-soft p-6 sm:p-7">
           <div className="flex items-center gap-2 text-ink-800 font-medium">
-            <Icon name="ArrowLeftRight" size={18} className="text-sage-600" /> AA 拆帳結算
+            <Icon name="ArrowLeftRight" size={18} className="text-sage-600" /> 拆帳結算
           </div>
 
-          <div className="mt-4 grid sm:grid-cols-2 gap-3">
-            <div className="rounded-2xl border border-sand-200 bg-sand-50/50 p-4">
-              <div className="text-[12px] text-ink-500 mb-1">歐元結算</div>
-              <div className={"text-base font-semibold " + (s.eur.settle ? "text-ink-800" : "text-sage-700")}>
-                {lineText(s.eur, money)}
-              </div>
-            </div>
-            <div className="rounded-2xl border border-sand-200 bg-sand-50/50 p-4">
-              <div className="text-[12px] text-ink-500 mb-1">台幣結算</div>
-              <div className={"text-base font-semibold " + (s.twd.settle ? "text-ink-800" : "text-sage-700")}>
-                {lineText(s.twd, twdMoney)}
-              </div>
+          <div className="mt-4 rounded-2xl border border-sand-200 bg-sand-50/50 p-4">
+            <div className="text-[12px] text-ink-500 mb-1">轉帳指引（NT$）</div>
+            <div className={"text-base font-semibold " + (s.settle ? "text-ink-800" : "text-sage-700")}>
+              {s.settle
+                ? `${s.settle.debtor} 應給 ${s.settle.creditor} ${twdMoney(s.settle.amt)}`
+                : '已結清，互不相欠'}
             </div>
           </div>
 
-          {/* 收支明細對帳表（以歐元為準） */}
+          {/* 收支明細對帳表（台幣） */}
           <div className="mt-4 overflow-hidden rounded-2xl border border-sand-200">
             <table className="w-full text-[12.5px]">
               <thead>
                 <tr className="bg-sand-50/70 text-ink-500">
-                  <th className="text-left font-medium px-4 py-2">對帳（€）</th>
+                  <th className="text-left font-medium px-4 py-2">對帳（NT$）</th>
                   <th className="text-right font-medium px-4 py-2">實付</th>
                   <th className="text-right font-medium px-4 py-2">應分攤</th>
                   <th className="text-right font-medium px-4 py-2">淨額</th>
@@ -1417,7 +1501,7 @@
               </thead>
               <tbody className="divide-y divide-sand-100">
                 {['Sandy', 'Jason'].map(p => {
-                  const r = s.eur[p];
+                  const r = s[p];
                   return (
                     <tr key={p} className="text-ink-700">
                       <td className="px-4 py-2">
@@ -1425,10 +1509,10 @@
                           <span className="h-2 w-2 rounded-full" style={{ background: SPLIT_META[p].color }} />{p}
                         </span>
                       </td>
-                      <td className="px-4 py-2 text-right tabular-nums">{money(r.paid)}</td>
-                      <td className="px-4 py-2 text-right tabular-nums">{money(r.share)}</td>
+                      <td className="px-4 py-2 text-right tabular-nums">{twdMoney(r.paid)}</td>
+                      <td className="px-4 py-2 text-right tabular-nums">{twdMoney(r.share)}</td>
                       <td className={"px-4 py-2 text-right tabular-nums font-medium " + (r.net >= 0 ? "text-sage-700" : "text-clay-500")}>
-                        {r.net >= 0 ? '+' : '−'}{money(Math.abs(r.net))}
+                        {r.net >= 0 ? '+' : '−'}{twdMoney(Math.abs(r.net))}
                       </td>
                     </tr>
                   );
@@ -1436,7 +1520,7 @@
               </tbody>
             </table>
           </div>
-          <p className="mt-2 text-[11px] text-ink-500/70">共同消費由兩人各分攤 50%；指定對象由該對象全額負擔。淨額為正代表對方應償還。</p>
+          <p className="mt-2 text-[11px] text-ink-500/70">歐元消費依匯率 1€ = {EXCHANGE_RATE} NT$ 折算。共同消費由兩人各分攤 50%；指定對象由該對象全額負擔。淨額為正代表對方應償還。</p>
         </div>
       );
     }
@@ -1509,15 +1593,13 @@
             <Segmented options={PAYMENTS} value={form.payment} onChange={v=>set('payment', v)} full />
           </div>
 
-          <div className="grid grid-cols-2 gap-3 mt-3">
-            <div>
-              <label className="block text-[12px] text-ink-500 mb-1.5">付款人</label>
-              <Segmented options={PAYERS} value={form.payer} onChange={v=>set('payer', v)} full />
-            </div>
-            <div>
-              <label className="block text-[12px] text-ink-500 mb-1.5">消費對象</label>
-              <Segmented options={FOR_WHOM} value={form.forWhom} onChange={v=>set('forWhom', v)} full />
-            </div>
+          <div className="mt-3">
+            <label className="block text-[12px] text-ink-500 mb-1.5">付款人</label>
+            <Segmented options={PAYERS} value={form.payer} onChange={v=>set('payer', v)} full />
+          </div>
+          <div className="mt-3">
+            <label className="block text-[12px] text-ink-500 mb-1.5">消費對象（分攤對象）</label>
+            <Segmented options={FOR_WHOM} value={form.forWhom} onChange={v=>set('forWhom', v)} full />
           </div>
 
           <div className="mt-3">
@@ -1643,15 +1725,13 @@
               <Segmented options={PAYMENTS} value={form.payment} onChange={v=>set('payment', v)} full />
             </div>
 
-            <div className="grid grid-cols-2 gap-3 mt-3">
-              <div>
-                <label className="block text-[12px] text-ink-500 mb-1.5">付款人</label>
-                <Segmented options={PAYERS} value={form.payer} onChange={v=>set('payer', v)} full />
-              </div>
-              <div>
-                <label className="block text-[12px] text-ink-500 mb-1.5">消費對象</label>
-                <Segmented options={FOR_WHOM} value={form.forWhom} onChange={v=>set('forWhom', v)} full />
-              </div>
+            <div className="mt-3">
+              <label className="block text-[12px] text-ink-500 mb-1.5">付款人</label>
+              <Segmented options={PAYERS} value={form.payer} onChange={v=>set('payer', v)} full />
+            </div>
+            <div className="mt-3">
+              <label className="block text-[12px] text-ink-500 mb-1.5">消費對象（分攤對象）</label>
+              <Segmented options={FOR_WHOM} value={form.forWhom} onChange={v=>set('forWhom', v)} full />
             </div>
 
             <div className="mt-3">
@@ -1723,8 +1803,10 @@
                       <span>{e.category}</span>
                       <span className="text-sand-300">·</span>
                       <span className="inline-flex items-center gap-1">
-                        <Icon name="User" size={12} className="text-sage-600" />{e.payer} → {e.forWhom}
+                        <Icon name="Wallet" size={12} className="text-sage-600" />付款人：{e.payer}
                       </span>
+                      <span className="text-sand-300">|</span>
+                      <span>對象：{e.forWhom}</span>
                       <span className="inline-flex items-center gap-1 rounded-full bg-sand-100 border border-sand-200 px-2 py-0.5 text-[11px]">
                         <Icon name={e.payment === '現金' ? 'Banknote' : 'CreditCard'} size={11} />{e.payment}
                       </span>
@@ -1764,8 +1846,23 @@
       );
     }
 
-    function ExpensesView() {
-      const [expenses, setExpenses] = useCloudState('expenses', INIT_EXPENSES);
+    /* ---------- 快速記帳彈窗（由右下角 FAB 開啟，重用「新增消費」表單） ---------- */
+    function QuickExpenseModal({ dates, onAdd, onClose }) {
+      return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" onClick={onClose}>
+          <div className="absolute inset-0 bg-ink-800/25 backdrop-blur-[2px]" />
+          <div onClick={e=>e.stopPropagation()} className="relative w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl pop-in">
+            <button type="button" onClick={onClose} title="關閉"
+              className="absolute right-4 top-4 z-10 text-ink-500 hover:text-ink-700 p-1">
+              <Icon name="X" size={18} />
+            </button>
+            <AddExpenseForm dates={dates} onAdd={(e)=>{ onAdd(e); onClose(); }} />
+          </div>
+        </div>
+      );
+    }
+
+    function ExpensesView({ expenses, setExpenses }) {
       const [filters, setFilters] = useState({ date: '全部', forWhom: '全部', category: '全部' });
       const [editing, setEditing] = useState(null); // 正在編輯的消費（null 為關閉）
       const dates = useMemo(() => getTripDates(), []);
@@ -1828,6 +1925,17 @@
     /* ---------- 主框架 ---------- */
     function App() {
       const [tab, setTab] = useState('itinerary');
+      // 記帳資料提升到 App：讓 FAB 在任何分頁都能直接新增消費（仍使用同一個 Firebase 'expenses' 路徑）
+      const [expenses, setExpenses] = useCloudState('expenses', INIT_EXPENSES);
+      const [quickOpen, setQuickOpen] = useState(false);
+      const [quickDates, setQuickDates] = useState([]);
+      const [toast, setToast] = useState('');
+      const openQuick = () => { setQuickDates(getTripDates()); setQuickOpen(true); };
+      const quickAdd = (e) => {
+        setExpenses(list => [e, ...list]);
+        setToast('已新增一筆消費');
+        setTimeout(() => setToast(''), 1800);
+      };
       const tabs = [
         { key:'itinerary', label:'行程總覽', icon:'CalendarDays' },
         { key:'expenses',  label:'旅遊記帳', icon:'Wallet' },
@@ -1863,7 +1971,7 @@
             </div>
 
             <main key={tab} className="fade-in">
-              {tab === 'itinerary' ? <ItineraryView /> : <ExpensesView />}
+              {tab === 'itinerary' ? <ItineraryView /> : <ExpensesView expenses={expenses} setExpenses={setExpenses} />}
             </main>
 
             <footer className="mt-10 flex flex-col items-center gap-3">
@@ -1878,6 +1986,22 @@
               </div>
             </footer>
           </div>
+
+          {/* 快速記帳 FAB */}
+          <button type="button" onClick={openQuick} title="快速記帳" aria-label="快速記帳"
+            className="fab-safe fixed z-40 flex h-14 w-14 items-center justify-center rounded-full bg-sage-600 text-white shadow-lg shadow-sage-700/30 hover:bg-sage-700 active:scale-95 transition">
+            <Icon name="Plus" size={28} strokeWidth={2.4} />
+          </button>
+
+          {quickOpen && (
+            <QuickExpenseModal dates={quickDates} onAdd={quickAdd} onClose={()=>setQuickOpen(false)} />
+          )}
+
+          {toast && (
+            <div className="fixed left-1/2 -translate-x-1/2 bottom-24 z-50 rounded-full bg-ink-800 text-white text-[13px] px-4 py-2 shadow-lg pop-in">
+              {toast}
+            </div>
+          )}
         </div>
       );
     }
