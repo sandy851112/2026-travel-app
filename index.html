@@ -96,9 +96,9 @@
 
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
-  <!-- React 18（改用 jsdelivr，CORS 支援更穩定） -->
-  <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/react@18/umd/react.production.min.js"></script>
-  <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/react-dom@18/umd/react-dom.production.min.js"></script>
+  <!-- React 18（jsdelivr，CORS 穩定；鎖定明確版本避免 @18 解析/快取異常） -->
+  <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js"></script>
+  <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
   <!-- Babel (JSX in-browser) -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@babel/standalone/babel.min.js"></script>
   <!-- lucide icons (UMD) -->
@@ -234,6 +234,103 @@
       return [state, update];
     }
 
+    /* ---------- 記帳專用：逐筆同步（每筆消費各自存在 expenses/e_{id}） ----------
+       雲端格式：{ _v:2, e_1:{...}, e_2:{...} }。新增/編輯/刪除只寫「那一筆」，
+       兩人同時記帳不會互相蓋掉。_v 標記確保「全部刪光」時節點仍存在，不會被誤判成空而重新種入示範資料。
+       讀到舊格式（整包陣列）時，會自動轉換成新格式，資料不會遺失。 */
+    const expKey = (id) => 'e_' + id;
+    function expensesToMap(list) {
+      const m = { _v: 2 };
+      list.forEach(e => { m[expKey(e.id)] = JSON.parse(JSON.stringify(e)); });
+      return m;
+    }
+    function useCloudExpenses(path, seedList) {
+      const cacheKey = 'cache:' + path;
+      const [list, setList] = useState(() => {
+        const cached = loadLS(cacheKey);
+        return Array.isArray(cached) ? cached : seedList;
+      });
+      const listRef = useRef(list);
+      listRef.current = list;
+      const seeded = useRef(false);
+
+      useEffect(() => {
+        let unsub = null, cancelled = false;
+        Promise.resolve(window.__firebaseReady).then((fb) => {
+          if (cancelled || !fb) return;
+          const r = fb.ref(fb.db, path);
+          unsub = fb.onValue(r, (snap) => {
+            const val = snap.val();
+            if (val == null) {
+              if (!seeded.current) {
+                seeded.current = true;
+                fb.set(r, expensesToMap(seedList)).catch(() => {});
+              }
+              return;
+            }
+            seeded.current = true;
+            const legacy = Array.isArray(val) || val._v !== 2;
+            const items = legacy
+              ? (Array.isArray(val) ? val : Object.values(val)).filter(x => x && typeof x === 'object')
+              : Object.keys(val).filter(k => k.indexOf('e_') === 0).map(k => val[k]);
+            if (legacy) fb.set(r, expensesToMap(items)).catch(() => {}); // 舊格式 → 自動升級
+            setList(items);
+            saveLS(cacheKey, items);
+          }, () => {});
+        });
+        return () => { cancelled = true; if (unsub) unsub(); };
+      }, [path]);
+
+      const commit = (next) => { listRef.current = next; setList(next); saveLS(cacheKey, next); };
+      const writeOne = (id, value) => {
+        Promise.resolve(window.__firebaseReady).then((fb) => {
+          if (fb) fb.set(fb.ref(fb.db, path + '/' + expKey(id)), value).catch(() => {});
+        });
+      };
+      const add = (e) => {
+        commit([...listRef.current, e]);
+        writeOne(e.id, JSON.parse(JSON.stringify(e)));
+      };
+      const update = (id, patch) => {
+        const cur = listRef.current.find(x => x.id === id);
+        if (!cur) return;
+        const next = { ...cur, ...patch };
+        commit(listRef.current.map(x => x.id === id ? next : x));
+        writeOne(id, JSON.parse(JSON.stringify(next)));
+      };
+      const remove = (id) => {
+        commit(listRef.current.filter(x => x.id !== id));
+        writeOne(id, null);
+      };
+      return [list, { add, update, remove }];
+    }
+
+    /* ---------- 匯率設定：雲端同步（settings/exchangeRate），兩支手機共用 ---------- */
+    function useExchangeRate() {
+      const cacheKey = 'cache:settings/exchangeRate';
+      const valid = (v) => typeof v === 'number' && isFinite(v) && v > 0;
+      const [rate, setRate] = useState(() => { const c = loadLS(cacheKey); return valid(c) ? c : DEFAULT_RATE; });
+      useEffect(() => {
+        let unsub = null, cancelled = false;
+        Promise.resolve(window.__firebaseReady).then((fb) => {
+          if (cancelled || !fb) return;
+          unsub = fb.onValue(fb.ref(fb.db, 'settings/exchangeRate'), (snap) => {
+            const v = snap.val();
+            if (valid(v)) { setRate(v); saveLS(cacheKey, v); }
+          }, () => {});
+        });
+        return () => { cancelled = true; if (unsub) unsub(); };
+      }, []);
+      const save = (v) => {
+        if (!valid(v)) return;
+        setRate(v); saveLS(cacheKey, v);
+        Promise.resolve(window.__firebaseReady).then((fb) => {
+          if (fb) fb.set(fb.ref(fb.db, 'settings/exchangeRate'), v).catch(() => {});
+        });
+      };
+      return [rate, save];
+    }
+
     // 雲端連線狀態（供畫面顯示徽章）
     function useCloudStatus() {
       const [status, setStatus] = useState('connecting'); // connecting | online | offline | local
@@ -262,7 +359,7 @@
         if (fb) {
           try {
             fb.set(fb.ref(fb.db, 'days'), seedDays());
-            fb.set(fb.ref(fb.db, 'expenses'), INIT_EXPENSES);
+            fb.set(fb.ref(fb.db, 'expenses'), expensesToMap(INIT_EXPENSES));
           } catch (e) {}
         }
       }).finally(() => setTimeout(() => window.location.reload(), 250));
@@ -311,6 +408,14 @@
       if (!s) return '';
       if (/^https?:\/\//i.test(s)) return s;
       return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(s);
+    }
+
+    /* ---------- 參考資訊連結（未含協定時自動補 https://） ---------- */
+    function linkHref(url) {
+      const s = (url || '').trim();
+      if (!s) return '';
+      if (/^https?:\/\//i.test(s)) return s;
+      return 'https://' + s;
     }
 
     /* ---------- Open-Meteo 天氣整合 ---------- */
@@ -902,6 +1007,7 @@
         desc: initial ? initial.desc : '',
         note: initial && initial.note ? initial.note : '',
         map: initial && initial.map ? initial.map : '',
+        refUrl: initial && initial.refUrl ? initial.refUrl : '',
       }));
       const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
 
@@ -911,9 +1017,10 @@
         onSubmit({
           time: form.time || '00:00',
           title: form.title.trim(),
-          desc: form.desc.trim() || '（尚無簡介）',
+          desc: form.desc.trim(),            // 留白即存空字串，不再自動填「（尚無簡介）」
           note: form.note.trim(),
           map: form.map.trim(),
+          refUrl: form.refUrl.trim(),        // 參考資訊連結（同步至 Firebase）
         });
       };
 
@@ -946,8 +1053,8 @@
             </div>
 
             <div className="mt-3">
-              <label className="block text-[12px] text-ink-500 mb-1.5">景點簡介</label>
-              <textarea className={inputCls + " resize-none"} rows="3" value={form.desc} onChange={e=>set('desc', e.target.value)} placeholder="歷史背景、特色介紹…" />
+              <label className="block text-[12px] text-ink-500 mb-1.5">簡介</label>
+              <textarea className={inputCls + " resize-none"} rows="3" value={form.desc} onChange={e=>set('desc', e.target.value)} placeholder="歷史背景、特色介紹…（可直接按 Enter 換行分段）" />
             </div>
 
             <div className="mt-3">
@@ -961,6 +1068,15 @@
                 <Icon name="MapPin" size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-500/50" />
                 <input className={inputCls + " pl-9"} value={form.map} onChange={e=>set('map', e.target.value)}
                   placeholder="貼上地圖網址，或輸入地點名稱" />
+              </div>
+            </div>
+
+            <div className="mt-3">
+              <label className="block text-[12px] text-ink-500 mb-1.5">參考資訊連結（選填）</label>
+              <div className="relative">
+                <Icon name="Link" size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-500/50" />
+                <input className={inputCls + " pl-9"} value={form.refUrl} onChange={e=>set('refUrl', e.target.value)}
+                  placeholder="貼上官網、購票或部落格文章網址" />
               </div>
             </div>
             <p className="mt-2 text-[11.5px] text-ink-500/70">交通方式已改為卡片間的獨立節點，請於時間軸上以「新增交通」管理。</p>
@@ -1088,19 +1204,32 @@
                           </button>
                         </div>
                       </div>
-                      <p className="mt-1 text-[13.5px] leading-relaxed text-ink-600">{it.desc}</p>
+                      {it.desc && it.desc.trim() !== '' && it.desc !== '（尚無簡介）' && (
+                        <p className="mt-1 text-[13.5px] leading-relaxed text-ink-600 whitespace-pre-wrap">{it.desc}</p>
+                      )}
                       {it.note && (
                         <div className="mt-3 flex items-start gap-1.5 rounded-xl bg-oat-400/10 border border-oat-400/25 px-3 py-2 text-[12.5px] text-ink-600">
                           <Icon name="Info" size={14} className="text-oat-500 mt-0.5 shrink-0" />
-                          <span>{it.note}</span>
+                          <span className="whitespace-pre-wrap">{it.note}</span>
                         </div>
                       )}
-                      {it.map && (
-                        <a href={mapHref(it.map)} target="_blank" rel="noopener noreferrer"
-                          className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-sage-500/40 bg-sage-500/10 px-3 py-1.5 text-[12.5px] font-medium text-sage-700 hover:bg-sage-500/20 transition">
-                          <Icon name="MapPin" size={13} /> 在地圖中開啟
-                          <Icon name="ExternalLink" size={12} className="opacity-70" />
-                        </a>
+                      {(it.map || it.refUrl) && (
+                        <div className="mt-3 flex flex-wrap items-center gap-2">
+                          {it.map && (
+                            <a href={mapHref(it.map)} target="_blank" rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-sage-500/40 bg-sage-500/10 px-3 py-1.5 text-[12.5px] font-medium text-sage-700 hover:bg-sage-500/20 transition">
+                              <Icon name="MapPin" size={13} /> 在地圖中開啟
+                              <Icon name="ExternalLink" size={12} className="opacity-70" />
+                            </a>
+                          )}
+                          {it.refUrl && (
+                            <a href={linkHref(it.refUrl)} target="_blank" rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-oat-500/40 bg-oat-400/10 px-3 py-1.5 text-[12.5px] font-medium text-oat-600 hover:bg-oat-400/20 transition">
+                              <Icon name="BookOpen" size={13} /> 參考資訊
+                              <Icon name="ExternalLink" size={12} className="opacity-70" />
+                            </a>
+                          )}
+                        </div>
                       )}
                     </div>
                   </div>
@@ -1285,7 +1414,9 @@
     }
 
     /* ---------- 記帳：常數與工具 ---------- */
-    const EXCHANGE_RATE = 35;                 // 預設匯率：1 EUR = 35 TWD
+    const DEFAULT_RATE = 35;                  // 預設匯率：1 EUR = 35 TWD
+    // 目前使用中的匯率（由 App 依雲端設定在每次 render 時更新；所有換算都讀這個值）
+    let EXCHANGE_RATE = DEFAULT_RATE;
     const PAYMENTS = ['信用卡', '現金'];
     const PAYERS = ['Sandy', 'Jason'];
     const FOR_WHOM = ['Sandy', 'Jason', '共同'];
@@ -1437,13 +1568,39 @@
       );
     }
 
+    /* ---------- 可直接點擊修改的匯率（顯示於總花費卡片右側） ---------- */
+    function RateInline({ rate, onSave }) {
+      const [text, setText] = useState(String(rate));
+      const [focus, setFocus] = useState(false);
+      useEffect(() => { if (!focus) setText(String(rate)); }, [rate, focus]);
+      const num = Number(text);
+      const ok = text.trim() !== '' && isFinite(num) && num > 0;
+      const dirty = ok && num !== rate;
+      const commit = () => { if (dirty) onSave(num); else setText(String(rate)); };
+      return (
+        <div className="mt-3 flex items-center justify-end gap-1 text-[12px] text-ink-500">
+          <span className="whitespace-nowrap">匯率 1€ =</span>
+          <input type="number" inputMode="decimal" step="0.01" min="0" aria-label="匯率"
+            className={"w-[72px] rounded-lg border border-dashed bg-sand-50 px-2 py-1 text-right text-ink-800 focus:outline-none focus:ring-2 focus:ring-sage-400/40 transition " + (text !== '' && !ok ? "border-clay-400" : "border-sand-300 focus:border-sage-400")}
+            value={text} onChange={e=>setText(e.target.value)}
+            onFocus={()=>setFocus(true)} onBlur={()=>{ setFocus(false); commit(); }}
+            onKeyDown={e=>{ if (e.key === 'Enter') e.target.blur(); }} />
+          <span>NT$</span>
+          {dirty
+            ? <button type="button" onMouseDown={e=>e.preventDefault()} onClick={commit} title="套用匯率"
+                className="rounded-lg bg-sage-600 text-white p-1.5 hover:bg-sage-700 transition"><Icon name="Check" size={14} strokeWidth={2.4} /></button>
+            : <Icon name="Pencil" size={12} className="text-ink-500/50" />}
+        </div>
+      );
+    }
+
     /* ---------- 總花費卡片（雙幣別 + 分攤） ---------- */
-    function SummaryCard({ expenses }) {
+    function SummaryCard({ expenses, rate, onSaveRate }) {
       const { totalEur, totalTwd } = useMemo(() => {
         let te = 0, tt = 0;
         expenses.forEach(e => { const a = effAmounts(e); te += a.eur; tt += a.twd; });
         return { totalEur: te, totalTwd: tt };
-      }, [expenses]);
+      }, [expenses, rate]);
       return (
         <div className="rounded-3xl border border-sand-200 bg-white shadow-soft p-6 sm:p-7">
           <div className="flex items-start justify-between gap-3">
@@ -1458,9 +1615,9 @@
               <div className="inline-flex items-center gap-1.5 rounded-full bg-sand-100 border border-sand-200 px-3 py-1.5 text-[12px] text-ink-600">
                 <Icon name="ReceiptText" size={13} className="text-sage-600" /> {expenses.length} 筆消費
               </div>
-              <div className="mt-1.5 text-[11px] text-ink-500/70">匯率 1€ = {EXCHANGE_RATE} NT$</div>
             </div>
           </div>
+          <RateInline rate={rate} onSave={onSaveRate} />
 
           <div className="mt-6 pt-5 border-t border-sand-200">
             <SplitBar expenses={expenses} />
@@ -1470,8 +1627,8 @@
     }
 
     /* ---------- 拆帳結算卡片（僅顯示台幣；歐元消費依預設匯率自動折算） ---------- */
-    function SettlementCard({ expenses }) {
-      const s = useMemo(() => computeSettlement(expenses).twd, [expenses]);
+    function SettlementCard({ expenses, rate }) {
+      const s = useMemo(() => computeSettlement(expenses).twd, [expenses, rate]);
 
       return (
         <div className="rounded-3xl border border-sand-200 bg-white shadow-soft p-6 sm:p-7">
@@ -1520,7 +1677,7 @@
               </tbody>
             </table>
           </div>
-          <p className="mt-2 text-[11px] text-ink-500/70">歐元消費依匯率 1€ = {EXCHANGE_RATE} NT$ 折算。共同消費由兩人各分攤 50%；指定對象由該對象全額負擔。淨額為正代表對方應償還。</p>
+          <p className="mt-2 text-[11px] text-ink-500/70">歐元消費依匯率 1€ = {rate} NT$ 折算。共同消費由兩人各分攤 50%；指定對象由該對象全額負擔。淨額為正代表對方應償還。</p>
         </div>
       );
     }
@@ -1862,14 +2019,12 @@
       );
     }
 
-    function ExpensesView({ expenses, setExpenses }) {
+    function ExpensesView({ expenses, actions, rate, onSaveRate }) {
       const [filters, setFilters] = useState({ date: '全部', forWhom: '全部', category: '全部' });
       const [editing, setEditing] = useState(null); // 正在編輯的消費（null 為關閉）
       const dates = useMemo(() => getTripDates(), []);
 
-      const add = (e) => setExpenses(list => [e, ...list]);
-      const remove = (id) => setExpenses(list => list.filter(x => x.id !== id));
-      const update = (id, patch) => setExpenses(list => list.map(x => x.id === id ? { ...x, ...patch } : x));
+      const add = actions.add, remove = actions.remove, update = actions.update;
 
       const filtered = useMemo(() => {
         return expenses
@@ -1884,9 +2039,9 @@
       return (
         <div className="space-y-4">
           {/* 總花費（雙幣別 + 分攤進度條） */}
-          <SummaryCard expenses={expenses} />
+          <SummaryCard expenses={expenses} rate={rate} onSaveRate={onSaveRate} />
           {/* AA 拆帳結算 */}
-          <SettlementCard expenses={expenses} />
+          <SettlementCard expenses={expenses} rate={rate} />
           {/* 新增消費（置於上方，方便快速輸入） */}
           <AddExpenseForm onAdd={add} dates={dates} />
           {/* 篩選 + 明細列表（置於下方） */}
@@ -1926,13 +2081,16 @@
     function App() {
       const [tab, setTab] = useState('itinerary');
       // 記帳資料提升到 App：讓 FAB 在任何分頁都能直接新增消費（仍使用同一個 Firebase 'expenses' 路徑）
-      const [expenses, setExpenses] = useCloudState('expenses', INIT_EXPENSES);
+      const [expenses, expActions] = useCloudExpenses('expenses', INIT_EXPENSES);
+      const [rate, saveRate] = useExchangeRate();
+      EXCHANGE_RATE = rate; // 讓所有換算函式使用目前匯率
+      const [confirmReset, setConfirmReset] = useState(false);
       const [quickOpen, setQuickOpen] = useState(false);
       const [quickDates, setQuickDates] = useState([]);
       const [toast, setToast] = useState('');
       const openQuick = () => { setQuickDates(getTripDates()); setQuickOpen(true); };
       const quickAdd = (e) => {
-        setExpenses(list => [e, ...list]);
+        expActions.add(e);
         setToast('已新增一筆消費');
         setTimeout(() => setToast(''), 1800);
       };
@@ -1971,11 +2129,11 @@
             </div>
 
             <main key={tab} className="fade-in">
-              {tab === 'itinerary' ? <ItineraryView /> : <ExpensesView expenses={expenses} setExpenses={setExpenses} />}
+              {tab === 'itinerary' ? <ItineraryView /> : <ExpensesView expenses={expenses} actions={expActions} rate={rate} onSaveRate={saveRate} />}
             </main>
 
             <footer className="mt-10 flex flex-col items-center gap-3">
-              <button onClick={resetAllData}
+              <button onClick={()=>setConfirmReset(true)}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-sand-300 bg-white px-3.5 py-2 text-[12.5px] text-ink-500 hover:text-clay-500 hover:border-clay-400 transition">
                 <Icon name="RotateCcw" size={14} /> 重設示範資料
               </button>
@@ -1992,6 +2150,30 @@
             className="fab-safe fixed z-40 flex h-14 w-14 items-center justify-center rounded-full bg-sage-600 text-white shadow-lg shadow-sage-700/30 hover:bg-sage-700 active:scale-95 transition">
             <Icon name="Plus" size={28} strokeWidth={2.4} />
           </button>
+
+          {confirmReset && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4" onClick={()=>setConfirmReset(false)}>
+              <div className="absolute inset-0 bg-ink-800/25 backdrop-blur-[2px]" />
+              <div onClick={e=>e.stopPropagation()} className="relative w-full max-w-sm rounded-3xl border border-sand-200 bg-white shadow-soft p-6 pop-in">
+                <div className="flex items-center gap-2 text-clay-500 font-medium">
+                  <Icon name="TriangleAlert" size={18} /> 確定要重設所有資料？
+                </div>
+                <p className="mt-3 text-[14px] leading-relaxed text-ink-600">
+                  這會把<b>行程與記帳</b>全部還原成示範資料，並同步覆寫雲端（另一支手機也會一起被還原）。你新增或修改的內容將<b>無法復原</b>。
+                </p>
+                <div className="mt-6 flex gap-2">
+                  <button type="button" onClick={()=>setConfirmReset(false)}
+                    className="flex-1 rounded-xl border border-sand-300 bg-white text-ink-600 text-sm font-medium py-2.5 hover:bg-sand-100 transition">
+                    取消
+                  </button>
+                  <button type="button" onClick={()=>{ setConfirmReset(false); resetAllData(); }}
+                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-clay-500 hover:bg-clay-500/90 active:scale-[0.99] text-white text-sm font-medium py-2.5 transition">
+                    <Icon name="RotateCcw" size={16} /> 確定重設
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           {quickOpen && (
             <QuickExpenseModal dates={quickDates} onAdd={quickAdd} onClose={()=>setQuickOpen(false)} />
@@ -2025,6 +2207,14 @@
     (function () {
       // Service Worker 僅在安全來源（https / localhost）與 http(s) 下可用；file:// 會自動略過
       if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
+        // 當新版 Service Worker 接管頁面時，自動重新整理一次，確保載入修正後的 CDN 資源
+        // （避免舊版 SW 的壞快取導致 React 載入失敗白屏）。以旗標防止重載迴圈。
+        var refreshing = false;
+        navigator.serviceWorker.addEventListener('controllerchange', function () {
+          if (refreshing) return;
+          refreshing = true;
+          window.location.reload();
+        });
         window.addEventListener('load', function () {
           navigator.serviceWorker.register('./sw.js').catch(function () {/* 略過失敗，不影響使用 */});
         });
