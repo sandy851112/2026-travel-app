@@ -78,12 +78,22 @@
 
     // 動態 import + try/catch：把「SDK 載入失敗」與「初始化失敗」全部攔下。
     // 成功 → resolve(firebase API)；失敗 → resolve(null)，App 自動改用本機模式，絕不白屏。
+    // 另外先做「匿名登入」，讓安全規則可用 "auth != null" 限制存取（阻擋未登入的機器人/掃描器）。
     (async () => {
       try {
         const { initializeApp } = await import('https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js');
         const { getDatabase, ref, onValue, set } = await import('https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js');
+        const { getAuth, signInAnonymously } = await import('https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js');
         const app = initializeApp(firebaseConfig);
         const db = getDatabase(app);
+        const auth = getAuth(app);
+        // 匿名登入；若尚未在 Console 啟用 Anonymous 登入會失敗，但不影響 App 運作
+        // （搭配目前的開放規則仍可同步；待規則改為 auth != null 後即需要本次登入）。
+        try {
+          await signInAnonymously(auth);
+        } catch (authErr) {
+          console.warn('[Firebase] 匿名登入失敗，請到 Console → Authentication 啟用「匿名」登入：', authErr);
+        }
         window.__firebase = { db, ref, onValue, set };
         window.__fbResolve(window.__firebase);
       } catch (e) {
