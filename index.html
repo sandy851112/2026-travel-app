@@ -640,7 +640,7 @@
     const seedDays = () => ITINERARY.map(d => ({
       id: uid(),
       date: d.date, weekday: d.weekday, city: d.city, lodging: d.lodging, weather: d.weather,
-      items: d.items.map(it => ({
+      items: (d.items || []).map(it => ({
         id: uid(), ...it,
         transports: (it.transports || []).map(tr => ({ id: uid(), ...tr })),
       })),
@@ -1142,6 +1142,9 @@
       const wx = useDayWeather(day);
       const sort = useSortable('items', (from, to) => onReorder(day.id, from, to));
       const dragIdx = sort.dragIdx, overIdx = sort.overIdx;
+      // 防呆：雲端（Firebase）無法儲存空陣列，刪光當日行程後 items 欄位會被裁剪成 undefined，
+      // 這裡統一正規化回 []，避免整個畫面因讀取 undefined.length 而崩潰空白。
+      const items = day.items || [];
 
       return (
         <div className="fade-in rounded-3xl border border-sand-200 bg-white shadow-soft p-5 sm:p-6">
@@ -1162,13 +1165,13 @@
 
           {/* 時間軸 */}
           <div className="mt-5">
-            {day.items.length === 0 && (
+            {items.length === 0 && (
               <div className="rounded-2xl border border-dashed border-sand-300 py-8 text-center text-sm text-ink-500">
                 這天還沒有行程，點下方按鈕新增第一個景點。
               </div>
             )}
 
-            {day.items.map((it, i) => (
+            {items.map((it, i) => (
               <React.Fragment key={it.id}>
                 {/* 交通方塊（可多段獨立節點）：顯示於前一張卡片與本卡片之間 */}
                 <TransportBlock
@@ -1267,7 +1270,7 @@
         let max = _uid;
         days.forEach(d => {
           if (typeof d.id === 'number') max = Math.max(max, d.id);
-          d.items.forEach(it => { if (typeof it.id === 'number') max = Math.max(max, it.id); });
+          (d.items || []).forEach(it => { if (typeof it.id === 'number') max = Math.max(max, it.id); });
         });
         _uid = max;
       }, []);
@@ -1290,7 +1293,7 @@
       const addItem = (dayId, item, index) => {
         setDays(ds => ds.map(d => {
           if (d.id !== dayId) return d;
-          const items = [...d.items];
+          const items = [...(d.items || [])];
           const at = typeof index === 'number' ? Math.max(0, Math.min(index, items.length)) : items.length;
           items.splice(at, 0, { id: uid(), transports: [], ...item });
           return { ...d, items };
@@ -1301,14 +1304,14 @@
       // 交通節點 CRUD（transportModal：{ dayId, itemId, tr }，tr 為 null 代表新增）
       const removeTransport = (dayId, itemId, trId) => {
         setDays(ds => ds.map(d => d.id !== dayId ? d : {
-          ...d, items: d.items.map(it => it.id !== itemId ? it : {
+          ...d, items: (d.items || []).map(it => it.id !== itemId ? it : {
             ...it, transports: (it.transports || []).filter(x => x.id !== trId),
           }),
         }));
       };
       const reorderTransport = (dayId, itemId, from, to) => {
         setDays(ds => ds.map(d => d.id !== dayId ? d : {
-          ...d, items: d.items.map(it => {
+          ...d, items: (d.items || []).map(it => {
             if (it.id !== itemId) return it;
             const list = [...(it.transports || [])];
             if (from < 0 || from >= list.length || to < 0 || to >= list.length) return it;
@@ -1320,7 +1323,7 @@
       };
       const saveTransport = (dayId, itemId, tr, values) => {
         setDays(ds => ds.map(d => d.id !== dayId ? d : {
-          ...d, items: d.items.map(it => {
+          ...d, items: (d.items || []).map(it => {
             if (it.id !== itemId) return it;
             const list = it.transports || [];
             return {
@@ -1336,14 +1339,14 @@
 
       const updateItem = (dayId, itemId, patch) => {
         setDays(ds => ds.map(d => d.id === dayId
-          ? { ...d, items: d.items.map(i => i.id === itemId ? { ...i, ...patch } : i) }
+          ? { ...d, items: (d.items || []).map(i => i.id === itemId ? { ...i, ...patch } : i) }
           : d));
         setModal(null);
       };
 
       const removeItem = (dayId, itemId) => {
         setDays(ds => ds.map(d => d.id === dayId
-          ? { ...d, items: d.items.filter(i => i.id !== itemId) }
+          ? { ...d, items: (d.items || []).filter(i => i.id !== itemId) }
           : d));
       };
 
@@ -1351,7 +1354,7 @@
       const reorderItems = (dayId, from, to) => {
         setDays(ds => ds.map(d => {
           if (d.id !== dayId) return d;
-          const items = [...d.items];
+          const items = [...(d.items || [])];
           if (from < 0 || from >= items.length || to < 0 || to >= items.length) return d;
           const [moved] = items.splice(from, 1);
           items.splice(to, 0, moved);
