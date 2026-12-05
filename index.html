@@ -601,6 +601,9 @@
       },
     ];
 
+    // 每個日期對應的正確 city 顯示文字；供自動修正雲端／本機舊資料殘留的 city 欄位使用
+    const CITY_BY_DATE = ITINERARY.reduce((m, d) => { m[d.date] = d.city; return m; }, {});
+
     /* ---------- 住宿資訊（依日期精準對應，含 Google Maps 連結） ---------- */
     const LODGING = (function () {
       const L = {
@@ -1249,6 +1252,17 @@
       useEffect(() => {
         if (visibleDays.length && !visibleDays.find(d => d.id === activeId)) {
           setActiveId((visibleDays[1] || visibleDays[0]).id);
+        }
+      }, [days]);
+
+      // 自動修正：雲端／本機快取可能殘留改版前的舊 city 文字，依日期比對正確名稱並補丁更新
+      // （只動 city 欄位，不影響行程項目、住宿、天氣等其他既有資料）
+      useEffect(() => {
+        const needsFix = days.some(d => CITY_BY_DATE[d.date] && d.city !== CITY_BY_DATE[d.date]);
+        if (needsFix) {
+          setDays(ds => ds.map(d => (
+            CITY_BY_DATE[d.date] && d.city !== CITY_BY_DATE[d.date] ? { ...d, city: CITY_BY_DATE[d.date] } : d
+          )));
         }
       }, [days]);
 
