@@ -127,6 +127,7 @@
           },
           fontFamily: {
             sans: ['"Noto Sans TC"','-apple-system','"Segoe UI"','system-ui','sans-serif'],
+            serif: ['"Noto Serif TC"','"Noto Sans TC"','serif'],
           },
           boxShadow: {
             soft: '0 1px 2px rgba(74,69,62,0.04), 0 8px 24px -12px rgba(74,69,62,0.10)',
@@ -136,7 +137,7 @@
     };
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;700&family=Noto+Serif+TC:wght@500;600;700&display=swap" rel="stylesheet" />
   <style>
     html,body,#root { height:100%; }
     body { background:#F3EFE7; -webkit-font-smoothing:antialiased; }
@@ -161,6 +162,7 @@
     html body input, html body select, html body textarea { font-size:16px; }
     .no-select { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
     .fab-safe { right:max(1.25rem, env(safe-area-inset-right)); bottom:max(1.25rem, env(safe-area-inset-bottom)); }
+    .top-safe { right:max(1.25rem, env(safe-area-inset-right)); bottom:max(5.5rem, calc(env(safe-area-inset-bottom) + 5.5rem)); }
     .pop-in{ animation:pop .2s ease both }
     @keyframes pop{ from{opacity:0;transform:scale(.97)} to{opacity:1;transform:none} }
   </style>
@@ -357,24 +359,6 @@
       return status;
     }
 
-    function resetAllData() {
-      try {
-        window.localStorage.removeItem('cache:days');
-        window.localStorage.removeItem('cache:expenses');
-        window.localStorage.removeItem(LS_KEYS.days);
-        window.localStorage.removeItem(LS_KEYS.expenses);
-      } catch (e) {}
-      // 一併把雲端重設為全新示範資料（兩支手機都會同步回到預設）
-      Promise.resolve(window.__firebaseReady).then((fb) => {
-        if (fb) {
-          try {
-            fb.set(fb.ref(fb.db, 'days'), seedDays());
-            fb.set(fb.ref(fb.db, 'expenses'), expensesToMap(INIT_EXPENSES));
-          } catch (e) {}
-        }
-      }).finally(() => setTimeout(() => window.location.reload(), 250));
-    }
-
     /* ---------- lucide 圖示 React 包裝 ---------- */
     function Icon({ name, size = 20, className = '', strokeWidth = 1.75, style }) {
       const node = window.lucide && window.lucide.icons && window.lucide.icons[name];
@@ -432,15 +416,20 @@
     const TRIP_YEAR = 2026;
     // 各城市經緯度（依每日對應城市推斷）
     const GEO = [
+      { keys:['新天鵝堡','Neuschwanstein','福森','Füssen'], lat:47.567, lon:10.702, name:'福森' },
+      { keys:['國王湖','Königssee','貝希特斯加登','Berchtesgaden'], lat:47.630, lon:13.000, name:'貝希特斯加登' },
       { keys:['慕尼黑','München','Munich'], lat:48.137, lon:11.575, name:'慕尼黑' },
       { keys:['薩爾斯堡','Salzburg'],       lat:47.809, lon:13.055, name:'薩爾斯堡' },
       { keys:['哈修塔特','Hallstatt'],      lat:47.562, lon:13.649, name:'哈修塔特' },
       { keys:['維也納','Wien','Vienna'],     lat:48.208, lon:16.373, name:'維也納' },
-      { keys:['桃園','台北','台灣','桃園'],   lat:25.038, lon:121.565, name:'台北' },
+      { keys:['桃園','台北','台灣'],         lat:25.038, lon:121.565, name:'台北' },
     ];
+    // 優先以「住宿地」判斷定位（單一地點，較精準），city 可能是「A → B」組合字才退而求其次比對
     function resolveGeo(day) {
-      const s = (day.city || '') + '｜' + (day.lodging || '');
-      for (const g of GEO) { if (g.keys.some(k => s.includes(k))) return g; }
+      const lodging = day.lodging || '';
+      for (const g of GEO) { if (g.keys.some(k => lodging.includes(k))) return g; }
+      const city = day.city || '';
+      for (const g of GEO) { if (g.keys.some(k => city.includes(k))) return g; }
       return null;
     }
     function isMMDD(d) { return /^\d{2}\/\d{2}$/.test(d || ''); }
@@ -464,16 +453,10 @@
       return { icon:'Cloud', desc:'多雲' };
     }
 
-    /* ---------- 天氣選項（新增天數時使用） ---------- */
-    const WEATHER_OPTIONS = [
-      { icon:'Sun', desc:'晴朗' }, { icon:'CloudSun', desc:'晴時多雲' },
-      { icon:'Cloud', desc:'多雲' }, { icon:'CloudSnow', desc:'飄雪' }, { icon:'Snowflake', desc:'降雪' },
-    ];
-
     /* ---------- 基本資訊 ---------- */
     const TRIP = {
-      title: '德國奧地利之旅',
-      subtitle: '慕尼黑 · 薩爾斯堡 · 哈修塔特 · 維也納',
+      title: '2026 WINTER IN GERMANY & AUSTRIA',
+      subtitle: 'Munich · Salzburg · Hallstatt · Vienna',
       dateRange: '2026.12.07 – 2026.12.20 · 共 14 天',
       currency: '€',
     };
@@ -495,7 +478,7 @@
        map：Google Maps 連結或地點名稱，卡片會顯示「在地圖中開啟」按鈕。 */
     const ITINERARY = [
       {
-        date:'12/07', weekday:'一', city:'桃園 → 慕尼黑（出發）', lodging:'夜間航班（機上）',
+        date:'12/07', weekday:'一', city:'桃園 → 慕尼黑', lodging:'夜間航班（機上）',
         weather:{ icon:'CloudSun', desc:'台北 溫暖', high:25, low:20 },
         items:[
           { time:'20:00', title:'桃園國際機場 · 集合報到', desc:'展開 14 天德奧之旅的起點。建議提前約 3 小時抵達第二航廈，預留辦理登機、託運行李與退稅的時間。', note:'攜帶護照（效期 6 個月以上）、電子機票、歐元現金與信用卡。', map:'桃園國際機場第二航廈' },
@@ -503,7 +486,7 @@
         ],
       },
       {
-        date:'12/08', weekday:'二', city:'慕尼黑 München', lodging:'慕尼黑',
+        date:'12/08', weekday:'二', city:'慕尼黑', lodging:'慕尼黑',
         weather:{ icon:'CloudSnow', desc:'小雪', high:3, low:-2 },
         items:[
           { time:'07:05', title:'抵達慕尼黑機場 Flughafen München', desc:'降落巴伐利亞首府。完成入境查驗與提領行李後，可在機場購買交通票券再進市區。', note:'搭乘 S1 或 S8 機場快線約 45 分鐘可達市中心，建議購買一日交通券。', map:'Munich Airport', transports:[{ mode:'飛機', duration:'12 小時' }] },
@@ -513,7 +496,7 @@
         ],
       },
       {
-        date:'12/09', weekday:'三', city:'新天鵝堡 Neuschwanstein', lodging:'慕尼黑',
+        date:'12/09', weekday:'三', city:'新天鵝堡', lodging:'慕尼黑',
         weather:{ icon:'Snowflake', desc:'山區降雪', high:1, low:-5 },
         items:[
           { time:'08:00', title:'慕尼黑中央車站出發', desc:'前往阿爾卑斯山麓的福森（Füssen）。冬季山區易降雪，建議穿著防水保暖鞋與厚外套。', note:'可購買「巴伐利亞邦票 Bayern-Ticket」，一票可乘區域火車與公車，多人同行更划算。', map:'München Hauptbahnhof' },
@@ -522,7 +505,7 @@
         ],
       },
       {
-        date:'12/10', weekday:'四', city:'達豪 · 慕尼黑市區', lodging:'慕尼黑',
+        date:'12/10', weekday:'四', city:'慕尼黑', lodging:'慕尼黑',
         weather:{ icon:'Cloud', desc:'陰天', high:4, low:-1 },
         items:[
           { time:'09:30', title:'達豪集中營紀念館 KZ-Gedenkstätte Dachau', desc:'1933 年納粹建立的第一座集中營，如今為紀念與教育場所。園區保留重建的營房、鐵絲網與紀念雕塑，透過大量史料訴說這段沉重歷史，提醒世人記取教訓、珍惜和平。', note:'免費入場，建議租借語音導覽；參觀時請保持肅穆。', map:'KZ-Gedenkstätte Dachau', transports:[{ mode:'火車', duration:'40 分鐘' },{ mode:'公車', duration:'10 分鐘' }] },
@@ -541,7 +524,7 @@
         ],
       },
       {
-        date:'12/12', weekday:'六', city:'薩爾斯堡 Salzburg', lodging:'薩爾斯堡',
+        date:'12/12', weekday:'六', city:'薩爾斯堡', lodging:'薩爾斯堡',
         weather:{ icon:'Snowflake', desc:'山區降雪', high:0, low:-6 },
         items:[
           { time:'09:30', title:'溫特山纜車 Untersbergbahn', desc:'搭乘纜車登上薩爾斯堡近郊的溫特山，約 8 分鐘攀升至 1,800 公尺山頂。晴朗時可俯瞰薩爾斯堡城與阿爾卑斯群峰的壯闊雪景，是眺望全景的絕佳制高點。', note:'山頂氣溫遠低於市區，務必攜帶防風保暖衣物與手套。', map:'Untersbergbahn', transports:[{ mode:'公車', duration:'30 分鐘' }] },
@@ -549,7 +532,7 @@
         ],
       },
       {
-        date:'12/13', weekday:'日', city:'國王湖 Königssee', lodging:'薩爾斯堡',
+        date:'12/13', weekday:'日', city:'國王湖', lodging:'薩爾斯堡',
         weather:{ icon:'CloudSun', desc:'晴時多雲', high:5, low:-1 },
         items:[
           { time:'08:30', title:'國王湖 Königssee', desc:'阿爾卑斯山懷抱中的冰河湖，湖水清澈如翡翠，兩岸峭壁高聳。為保護生態，湖上僅行駛靜音電動船，船家會在峽灣間吹奏小號展示悠長回音。', note:'冬季船班較少，出發前務必查詢當日營運時刻。', map:'Königssee', transports:[{ mode:'公車', duration:'1 小時' }] },
@@ -558,7 +541,7 @@
         ],
       },
       {
-        date:'12/14', weekday:'一', city:'哈修塔特 Hallstatt', lodging:'哈修塔特',
+        date:'12/14', weekday:'一', city:'薩爾斯堡 → 哈修塔特', lodging:'哈修塔特',
         weather:{ icon:'CloudSnow', desc:'飄雪', high:2, low:-4 },
         items:[
           { time:'09:00', title:'前往哈修塔特 Hallstatt', desc:'被譽為「世界最美湖畔小鎮」，依山傍水的彩色木屋沿著哈修塔特湖層層堆疊，2,000 多年的鹽業歷史使其列入世界文化遺產。清晨薄霧與教堂尖塔倒映湖面，是攝影迷的夢幻場景。', note:'沿途需轉乘火車與接駁船，行李建議精簡。', map:'Hallstatt', transports:[{ mode:'火車', duration:'2 小時' },{ mode:'船', duration:'10 分鐘' }] },
@@ -576,7 +559,7 @@
         ],
       },
       {
-        date:'12/16', weekday:'三', city:'維也納 Wien', lodging:'維也納',
+        date:'12/16', weekday:'三', city:'維也納', lodging:'維也納',
         weather:{ icon:'CloudSun', desc:'晴時多雲', high:6, low:0 },
         items:[
           { time:'09:00', title:'熊布朗宮 Schloss Schönbrunn', desc:'哈布斯堡王朝的夏宮，擁有 1,441 個房間的鵝黃色巴洛克宮殿，是西西公主與皇帝法蘭茲‧約瑟夫的居所。金碧輝煌的大廳、鏡廳與遼闊的皇家花園、全球最古老的動物園，共同列入世界文化遺產。', note:'建議購買 Sisi Ticket 套票，可一併參觀霍夫堡與家具博物館。', map:'Schloss Schönbrunn', transports:[{ mode:'地鐵', duration:'30 分鐘' }] },
@@ -585,7 +568,7 @@
         ],
       },
       {
-        date:'12/17', weekday:'四', city:'瓦豪河谷 Wachau', lodging:'維也納',
+        date:'12/17', weekday:'四', city:'維也納', lodging:'維也納',
         weather:{ icon:'Cloud', desc:'陰', high:5, low:-1 },
         items:[
           { time:'09:00', title:'梅爾克修道院 Stift Melk', desc:'矗立於多瑙河畔岩丘上的本篤會修道院，金黃色的巴洛克建築氣勢磅礡。以華麗的教堂與典藏近十萬冊古籍、天頂濕壁畫的圖書館聞名，是瓦豪河谷的門戶地標。', note:'冬季開放時間較短，圖書館與教堂需跟隨導覽參觀。', map:'Stift Melk', transports:[{ mode:'火車', duration:'1 小時' }] },
@@ -593,7 +576,7 @@
         ],
       },
       {
-        date:'12/18', weekday:'五', city:'維也納 Wien', lodging:'維也納',
+        date:'12/18', weekday:'五', city:'維也納', lodging:'維也納',
         weather:{ icon:'Sun', desc:'晴朗', high:7, low:1 },
         items:[
           { time:'09:30', title:'藝術史博物館 Kunsthistorisches Museum', desc:'哈布斯堡皇室數百年收藏的殿堂，本身即是一座華美的藝術品。館藏涵蓋魯本斯、維梅爾、拉斐爾與全球最完整的老彼得‧布勒哲爾油畫，圓頂咖啡廳更被譽為世界最美博物館咖啡館之一。', map:'Kunsthistorisches Museum Wien', transports:[{ mode:'地鐵', duration:'20 分鐘' }] },
@@ -602,7 +585,7 @@
         ],
       },
       {
-        date:'12/19', weekday:'六', city:'維也納 → 桃園（返程）', lodging:'夜間航班（機上）',
+        date:'12/19', weekday:'六', city:'維也納 → 桃園', lodging:'夜間航班（機上）',
         weather:{ icon:'CloudSun', desc:'晴時多雲', high:6, low:0 },
         items:[
           { time:'09:00', title:'維也納國際機場報到', desc:'為 14 天的旅程畫下句點。提前抵達機場辦理登機、託運與退稅，把握最後採買伴手禮的時間。', note:'於機場辦理 Global Blue 退稅，商品與收據須隨身備查。', map:'Vienna International Airport', transports:[{ mode:'火車', duration:'20 分鐘' }] },
@@ -730,24 +713,6 @@
         return () => { ignore = true; };
       }, [day.id]);
       return wx;
-    }
-
-    function MapPlaceholder() {
-      return (
-        <div className="relative mt-4 h-40 w-full overflow-hidden rounded-2xl border border-sand-200 bg-sand-100">
-          <div className="absolute inset-0 opacity-[0.5]"
-            style={{ backgroundImage:'radial-gradient(#D8CFBE 1px, transparent 1px)', backgroundSize:'16px 16px' }} />
-          <div className="absolute left-6 top-8 h-[2px] w-40 rotate-6 bg-sand-300 rounded-full" />
-          <div className="absolute left-16 bottom-10 h-[2px] w-52 -rotate-12 bg-sand-300 rounded-full" />
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 text-ink-500">
-            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-white shadow-soft text-sage-600">
-              <Icon name="MapPin" size={22} />
-            </div>
-            <span className="text-[13px] mt-1">互動地圖示意</span>
-            <span className="text-[11px] text-ink-500/70">點擊行程卡片的「在地圖中開啟」查看實際位置</span>
-          </div>
-        </div>
-      );
     }
 
     /* ---------- 住宿資訊卡（含 Google Maps 連結） ---------- */
@@ -909,7 +874,7 @@
                 <Icon name="Plus" size={12} strokeWidth={2.4} /> 新增交通
               </button>
               <button type="button" onClick={onAddItem}
-                className="inline-flex items-center gap-1 rounded-full border border-dashed border-sage-400/70 bg-sage-500/5 px-2.5 py-1 text-[11.5px] text-sage-700 hover:bg-sage-500/15 transition">
+                className="inline-flex items-center gap-1 rounded-full border border-dashed border-sand-300 px-2.5 py-1 text-[11.5px] text-ink-500 hover:text-sage-700 hover:border-sage-400 hover:bg-sand-50 transition">
                 <Icon name="MapPinPlus" size={12} strokeWidth={2.2} /> 新增行程
               </button>
             </div>
@@ -1009,9 +974,10 @@
     }
 
     /* ---------- 行程 新增／編輯 彈窗 ---------- */
-    function ItemModal({ dayLabel, initial, onClose, onSubmit }) {
+    function ItemModal({ days, initialDayId, initial, onClose, onSubmit }) {
       const isEdit = !!initial;
       const [form, setForm] = useState(() => ({
+        dayId: initialDayId,
         time: initial ? initial.time : '10:00',
         title: initial ? initial.title : '',
         desc: initial ? initial.desc : '',
@@ -1025,6 +991,7 @@
         e.preventDefault();
         if (!form.title.trim()) return;
         onSubmit({
+          dayId: form.dayId,
           time: form.time || '00:00',
           title: form.title.trim(),
           desc: form.desc.trim(),            // 留白即存空字串，不再自動填「（尚無簡介）」
@@ -1049,17 +1016,26 @@
                 <Icon name="X" size={18} />
               </button>
             </div>
-            <p className="text-[12px] text-ink-500 mb-4">{isEdit ? '修改' : '加入到'} {dayLabel}</p>
+            <p className="text-[12px] text-ink-500 mb-4">選擇日期與時間，儲存後會自動依時間排序。</p>
 
-            <div className="grid grid-cols-[120px_1fr] gap-3">
+            <div className="grid grid-cols-[1fr_120px] gap-3">
+              <div>
+                <label className="block text-[12px] text-ink-500 mb-1.5">日期</label>
+                <select className={inputCls} value={form.dayId} onChange={e=>set('dayId', Number(e.target.value))}>
+                  {days.map((d, i) => (
+                    <option key={d.id} value={d.id}>{`DAY ${i} · ${d.date}（${d.weekday}）`}</option>
+                  ))}
+                </select>
+              </div>
               <div>
                 <label className="block text-[12px] text-ink-500 mb-1.5">時間</label>
                 <input className={inputCls} type="time" value={form.time} onChange={e=>set('time', e.target.value)} />
               </div>
-              <div>
-                <label className="block text-[12px] text-ink-500 mb-1.5">景點標題</label>
-                <input className={inputCls} value={form.title} onChange={e=>set('title', e.target.value)} placeholder="例如：新天鵝堡" autoFocus />
-              </div>
+            </div>
+
+            <div className="mt-3">
+              <label className="block text-[12px] text-ink-500 mb-1.5">景點標題</label>
+              <input className={inputCls} value={form.title} onChange={e=>set('title', e.target.value)} placeholder="例如：新天鵝堡" autoFocus />
             </div>
 
             <div className="mt-3">
@@ -1089,7 +1065,6 @@
                   placeholder="貼上官網、購票或部落格文章網址" />
               </div>
             </div>
-            <p className="mt-2 text-[11.5px] text-ink-500/70">交通方式已改為卡片間的獨立節點，請於時間軸上以「新增交通」管理。</p>
 
             <div className="mt-6 flex gap-2">
               <button type="button" onClick={onClose}
@@ -1106,8 +1081,8 @@
       );
     }
 
-    /* ---------- 橫向日期選單（Day 0–13） ---------- */
-    function DateTabs({ days, activeId, onSelect, onAddDay }) {
+    /* ---------- 橫向日期選單（固定 Day 0–13，共 14 天） ---------- */
+    function DateTabs({ days, activeId, onSelect }) {
       return (
         <div className="scroll-x -mx-1 flex gap-2.5 overflow-x-auto px-1 pb-2">
           {days.map((d, i) => {
@@ -1119,7 +1094,7 @@
                     ? "bg-sage-600 border-sage-600 text-white shadow-soft"
                     : "bg-white border-sand-200 text-ink-700 hover:border-sage-400 hover:bg-sand-50")}>
                 <div className={"text-[10px] font-medium tracking-wide " + (active ? "text-white/75" : "text-sage-600")}>DAY {i}</div>
-                <div className="mt-0.5 font-semibold leading-tight">{d.date}</div>
+                <div className="mt-0.5 font-bold leading-tight">{d.date}</div>
                 <div className={"mt-1 flex items-center gap-1 text-[11px] " + (active ? "text-white/80" : "text-ink-500")}>
                   <Icon name={d.weather.icon} size={12} /> {d.weather.high}°
                   <span className={active ? "text-white/60" : "text-ink-500/70"}>（{d.weekday}）</span>
@@ -1127,21 +1102,14 @@
               </button>
             );
           })}
-          <button onClick={onAddDay}
-            className="shrink-0 w-[96px] rounded-2xl border border-dashed border-sand-300 text-ink-500 hover:text-sage-700 hover:border-sage-400 hover:bg-sand-50 transition flex flex-col items-center justify-center gap-1 py-3">
-            <Icon name="CalendarPlus" size={20} />
-            <span className="text-[12px]">新增一天</span>
-          </button>
         </div>
       );
     }
 
     /* ---------- 單日行程面板 ---------- */
-    function DayDetail({ day, index, onAddItem, onEditItem, onRemoveItem, onReorder,
+    function DayDetail({ day, index, onAddItem, onEditItem, onRemoveItem,
                          onAddTransport, onEditTransport, onRemoveTransport, onReorderTransport }) {
       const wx = useDayWeather(day);
-      const sort = useSortable('items', (from, to) => onReorder(day.id, from, to));
-      const dragIdx = sort.dragIdx, overIdx = sort.overIdx;
       // 防呆：雲端（Firebase）無法儲存空陣列，刪光當日行程後 items 欄位會被裁剪成 undefined，
       // 這裡統一正規化回 []，避免整個畫面因讀取 undefined.length 而崩潰空白。
       const items = day.items || [];
@@ -1184,10 +1152,7 @@
                   onReorder={(from, to)=>onReorderTransport(day.id, it.id, from, to)}
                 />
 
-                <div
-                  {...sort.bind(i)}
-                  title="按住整張卡片可拖曳排序"
-                  className={"group no-select cursor-grab active:cursor-grabbing grid grid-cols-[20px_1fr] gap-3 transition " + (dragIdx===i ? "opacity-40" : "")}>
+                <div className="group grid grid-cols-[20px_1fr] gap-3 transition">
                   {/* 左側時間軸與節點 */}
                   <div className="relative flex justify-center">
                     <span className="absolute inset-y-0 w-px bg-sand-300" />
@@ -1199,8 +1164,7 @@
                     <div className="flex items-center gap-2 text-sage-700 font-medium text-sm">
                       <Icon name="Clock" size={14} /> {it.time}
                     </div>
-                    <div className={"mt-1 rounded-2xl border bg-sand-50/50 p-4 transition " +
-                      (overIdx===i && dragIdx!=null && dragIdx!==i ? "border-sage-400 ring-2 ring-sage-400/40" : "border-sand-200")}>
+                    <div className="mt-1 rounded-2xl border border-sand-200 bg-sand-50/50 p-4 transition">
                       <div className="flex items-start justify-between gap-2">
                         <div className="font-medium text-ink-800 min-w-0">{it.title}</div>
                         {/* 右上角：編輯 + 刪除 */}
@@ -1256,15 +1220,14 @@
             className="mt-1 w-full inline-flex items-center justify-center gap-2 rounded-2xl border border-dashed border-sand-300 py-3 text-sm text-ink-600 hover:text-sage-700 hover:border-sage-400 hover:bg-sand-50 transition">
             <Icon name="Plus" size={16} strokeWidth={2.2} /> 新增行程
           </button>
-
-          {/* 地圖 */}
-          <MapPlaceholder />
         </div>
       );
     }
 
     function ItineraryView() {
       const [days, setDays] = useCloudState('days', seedDays);
+      // 固定最多 14 天（DAY 0–13）；若雲端或本機快取殘留舊資料的多餘天數，顯示時一律截斷
+      const visibleDays = days.slice(0, 14);
       // 由 localStorage 載入後，將 uid 計數器推進到大於所有既有 id，避免新資料 id 撞號
       useMemo(() => {
         let max = _uid;
@@ -1274,28 +1237,28 @@
         });
         _uid = max;
       }, []);
-      const [activeId, setActiveId] = useState(() => (days[1] ? days[1].id : (days[0] ? days[0].id : null)));
+      const [activeId, setActiveId] = useState(() => (visibleDays[1] ? visibleDays[1].id : (visibleDays[0] ? visibleDays[0].id : null)));
       // modal 狀態：null=關閉；{ dayId, item }（item 為 null 代表新增）
       const [modal, setModal] = useState(null);
       const [transportModal, setTransportModal] = useState(null);
 
-      const active = days.find(d => d.id === activeId) || days[1] || days[0] || null;
-      const activeIndex = active ? days.findIndex(d => d.id === active.id) : -1;
+      const active = visibleDays.find(d => d.id === activeId) || visibleDays[1] || visibleDays[0] || null;
+      const activeIndex = active ? visibleDays.findIndex(d => d.id === active.id) : -1;
 
       // 雲端同步後 days 會換成新 id；若目前選取的日期已不存在，改指向第一個實際行程日
       useEffect(() => {
-        if (days.length && !days.find(d => d.id === activeId)) {
-          setActiveId((days[1] || days[0]).id);
+        if (visibleDays.length && !visibleDays.find(d => d.id === activeId)) {
+          setActiveId((visibleDays[1] || visibleDays[0]).id);
         }
       }, [days]);
 
-      // index 為數字 → 插入到該位置（任意節點中間）；未提供 → 加在當日最後
-      const addItem = (dayId, item, index) => {
+      // 依時間（由早到晚）排序當日行程，新增／編輯／跨日搬移後都會重新套用
+      const sortItemsByTime = (items) => [...items].sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+
+      const addItem = (dayId, item) => {
         setDays(ds => ds.map(d => {
           if (d.id !== dayId) return d;
-          const items = [...(d.items || [])];
-          const at = typeof index === 'number' ? Math.max(0, Math.min(index, items.length)) : items.length;
-          items.splice(at, 0, { id: uid(), transports: [], ...item });
+          const items = sortItemsByTime([...(d.items || []), { id: uid(), transports: [], ...item }]);
           return { ...d, items };
         }));
         setModal(null);
@@ -1337,10 +1300,24 @@
         setTransportModal(null);
       };
 
-      const updateItem = (dayId, itemId, patch) => {
-        setDays(ds => ds.map(d => d.id === dayId
-          ? { ...d, items: (d.items || []).map(i => i.id === itemId ? { ...i, ...patch } : i) }
-          : d));
+      // fromDayId：行程目前所屬的日期；toDayId：表單選取的目標日期（可能與 fromDayId 相同）
+      const updateItem = (fromDayId, itemId, patch, toDayId) => {
+        setDays(ds => {
+          const fromDay = ds.find(d => d.id === fromDayId);
+          const found = fromDay && (fromDay.items || []).find(i => i.id === itemId);
+          if (!found) return ds;
+          const moved = { ...found, ...patch };
+          if (toDayId && toDayId !== fromDayId) {
+            return ds.map(d => {
+              if (d.id === fromDayId) return { ...d, items: (d.items || []).filter(i => i.id !== itemId) };
+              if (d.id === toDayId) return { ...d, items: sortItemsByTime([...(d.items || []), moved]) };
+              return d;
+            });
+          }
+          return ds.map(d => d.id !== fromDayId ? d : {
+            ...d, items: sortItemsByTime((d.items || []).map(i => i.id === itemId ? moved : i)),
+          });
+        });
         setModal(null);
       };
 
@@ -1350,45 +1327,18 @@
           : d));
       };
 
-      // 拖曳排序：將 from 位置的行程移動到 to 位置（會自動經由 usePersistentState 寫入 localStorage）
-      const reorderItems = (dayId, from, to) => {
-        setDays(ds => ds.map(d => {
-          if (d.id !== dayId) return d;
-          const items = [...(d.items || [])];
-          if (from < 0 || from >= items.length || to < 0 || to >= items.length) return d;
-          const [moved] = items.splice(from, 1);
-          items.splice(to, 0, moved);
-          return { ...d, items };
-        }));
-      };
-
-      const addDay = () => {
-        const id = uid();
-        const w = WEATHER_OPTIONS[1];
-        setDays(ds => [...ds, {
-          id, date: '待定', weekday: '—', city: '新的一天', lodging: '待安排',
-          weather: { icon: w.icon, desc: w.desc, high: 5, low: 0 },
-          items: [],
-        }]);
-        setActiveId(id);
-      };
-
-      const modalDay = modal ? days.find(d => d.id === modal.dayId) : null;
-      const modalLabel = modalDay ? `DAY ${days.findIndex(d=>d.id===modalDay.id)} · ${modalDay.date}` : '';
-
       return (
         <div className="space-y-4">
-          <DateTabs days={days} activeId={active ? active.id : null} onSelect={setActiveId} onAddDay={addDay} />
+          <DateTabs days={visibleDays} activeId={active ? active.id : null} onSelect={setActiveId} />
 
           {active ? (
             <DayDetail
               key={active.id}
               day={active}
               index={activeIndex}
-              onAddItem={(dayId, index)=>setModal({ dayId, item: null, index })}
+              onAddItem={(dayId)=>setModal({ dayId, item: null })}
               onEditItem={(dayId, item)=>setModal({ dayId, item })}
               onRemoveItem={removeItem}
-              onReorder={reorderItems}
               onAddTransport={(dayId, itemId)=>setTransportModal({ dayId, itemId, tr: null })}
               onEditTransport={(dayId, itemId, tr)=>setTransportModal({ dayId, itemId, tr })}
               onRemoveTransport={removeTransport}
@@ -1397,21 +1347,21 @@
           ) : (
             <div className="rounded-3xl border border-dashed border-sand-300 bg-white/60 py-14 text-center">
               <div className="text-ink-500 text-sm">目前沒有任何行程</div>
-              <button onClick={addDay}
-                className="mt-3 inline-flex items-center gap-2 rounded-xl bg-sage-600 hover:bg-sage-700 text-white text-sm font-medium px-4 py-2.5 transition">
-                <Icon name="CalendarPlus" size={16} /> 新增第一天行程
-              </button>
             </div>
           )}
 
-          {modalDay && (
+          {modal && (
             <ItemModal
-              dayLabel={modalLabel}
+              days={visibleDays}
+              initialDayId={modal.dayId}
               initial={modal.item}
               onClose={()=>setModal(null)}
-              onSubmit={(values)=> modal.item
-                ? updateItem(modalDay.id, modal.item.id, values)
-                : addItem(modalDay.id, values, modal.index)}
+              onSubmit={(values)=> {
+                const { dayId, ...item } = values;
+                modal.item
+                  ? updateItem(modal.dayId, modal.item.id, item, dayId)
+                  : addItem(dayId, item);
+              }}
             />
           )}
 
@@ -1449,9 +1399,9 @@
     }
     // 由行程資料（localStorage 或 seed）取出所有有效日期，供下拉選單使用
     function getTripDates() {
-      // 優先讀雲端同步後的快取（cache:days），否則退回預設行程
+      // 優先讀雲端同步後的快取（cache:days），否則退回預設行程；固定最多 14 天（DAY 0–13）
       const stored = loadLS('cache:days');
-      const src = Array.isArray(stored) && stored.length ? stored : ITINERARY;
+      const src = (Array.isArray(stored) && stored.length ? stored : ITINERARY).slice(0, 14);
       // 保留原始 Day 序號（0-based）作為標籤前綴，例如「DAY 0 · 12/07（一）」
       return src
         .map((d, i) => ({ value: d.date, weekday: d.weekday, dayNo: i, valid: isMMDD(d.date) }))
@@ -2097,10 +2047,17 @@
       const [expenses, expActions] = useCloudExpenses('expenses', INIT_EXPENSES);
       const [rate, saveRate] = useExchangeRate();
       EXCHANGE_RATE = rate; // 讓所有換算函式使用目前匯率
-      const [confirmReset, setConfirmReset] = useState(false);
       const [quickOpen, setQuickOpen] = useState(false);
       const [quickDates, setQuickDates] = useState([]);
       const [toast, setToast] = useState('');
+      const [showTop, setShowTop] = useState(false);
+      useEffect(() => {
+        const onScroll = () => setShowTop(window.scrollY > 300);
+        window.addEventListener('scroll', onScroll, { passive: true });
+        onScroll();
+        return () => window.removeEventListener('scroll', onScroll);
+      }, []);
+      const scrollToTop = () => window.scrollTo({ top: 0, behavior: 'smooth' });
       const openQuick = () => { setQuickDates(getTripDates()); setQuickOpen(true); };
       const quickAdd = (e) => {
         expActions.add(e);
@@ -2115,13 +2072,10 @@
         <div className="min-h-full">
           <div className="mx-auto max-w-3xl px-4 sm:px-6 py-8 sm:py-10">
             <header className="mb-7">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2 text-sage-600 text-[13px] font-medium">
-                  <Icon name="Plane" size={15} /> TRAVEL PLANNER
-                </div>
+              <div className="flex items-center justify-end gap-3">
                 <CloudBadge />
               </div>
-              <h1 className="mt-2 text-2xl sm:text-3xl font-semibold text-ink-800 tracking-tight">{TRIP.title}</h1>
+              <h1 className="mt-2 font-serif text-2xl sm:text-3xl font-semibold text-ink-800 tracking-tight">{TRIP.title}</h1>
               <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13.5px] text-ink-500">
                 <span className="inline-flex items-center gap-1.5"><Icon name="MapPin" size={14} className="text-oat-500"/>{TRIP.subtitle}</span>
                 <span className="inline-flex items-center gap-1.5"><Icon name="Calendar" size={14} className="text-oat-500"/>{TRIP.dateRange}</span>
@@ -2146,10 +2100,6 @@
             </main>
 
             <footer className="mt-10 flex flex-col items-center gap-3">
-              <button onClick={()=>setConfirmReset(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-sand-300 bg-white px-3.5 py-2 text-[12.5px] text-ink-500 hover:text-clay-500 hover:border-clay-400 transition">
-                <Icon name="RotateCcw" size={14} /> 重設示範資料
-              </button>
               <div className="text-center text-[12px] text-ink-500/70">
                 <span className="inline-flex items-center gap-1"><Icon name="Save" size={12} /> 資料自動儲存於本機瀏覽器</span>
                 <span className="mx-1.5 text-sand-300">·</span>
@@ -2164,28 +2114,12 @@
             <Icon name="Plus" size={28} strokeWidth={2.4} />
           </button>
 
-          {confirmReset && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4" onClick={()=>setConfirmReset(false)}>
-              <div className="absolute inset-0 bg-ink-800/25 backdrop-blur-[2px]" />
-              <div onClick={e=>e.stopPropagation()} className="relative w-full max-w-sm rounded-3xl border border-sand-200 bg-white shadow-soft p-6 pop-in">
-                <div className="flex items-center gap-2 text-clay-500 font-medium">
-                  <Icon name="TriangleAlert" size={18} /> 確定要重設所有資料？
-                </div>
-                <p className="mt-3 text-[14px] leading-relaxed text-ink-600">
-                  這會把<b>行程與記帳</b>全部還原成示範資料，並同步覆寫雲端（另一支手機也會一起被還原）。你新增或修改的內容將<b>無法復原</b>。
-                </p>
-                <div className="mt-6 flex gap-2">
-                  <button type="button" onClick={()=>setConfirmReset(false)}
-                    className="flex-1 rounded-xl border border-sand-300 bg-white text-ink-600 text-sm font-medium py-2.5 hover:bg-sand-100 transition">
-                    取消
-                  </button>
-                  <button type="button" onClick={()=>{ setConfirmReset(false); resetAllData(); }}
-                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-clay-500 hover:bg-clay-500/90 active:scale-[0.99] text-white text-sm font-medium py-2.5 transition">
-                    <Icon name="RotateCcw" size={16} /> 確定重設
-                  </button>
-                </div>
-              </div>
-            </div>
+          {/* 一鍵回到頂端（捲動超過 300px 才顯示，位於 FAB 正上方不重疊） */}
+          {showTop && (
+            <button type="button" onClick={scrollToTop} title="回到頂端" aria-label="回到頂端"
+              className="top-safe fixed z-40 flex h-11 w-11 items-center justify-center rounded-full bg-white border border-sand-300 text-sage-600 shadow-lg hover:bg-sand-50 active:scale-95 transition pop-in">
+              <Icon name="ArrowUp" size={20} strokeWidth={2.2} />
+            </button>
           )}
 
           {quickOpen && (
