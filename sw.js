@@ -3,7 +3,7 @@
  *       之後即使「完全離線」也能開啟網頁查看行程與記帳。
  * 注意：Service Worker 僅能在 https 或 http://localhost 下運作（file:// 不支援）。
  */
-const CACHE = 'travel-planner-v4';
+const CACHE = 'travel-planner-v5';
 
 // 首次安裝時預先快取的核心資源（含所有 CDN 函式庫，React 鎖定明確版本）
 const PRECACHE = [
