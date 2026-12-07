@@ -1486,7 +1486,10 @@
         .sort((a, b) => a.date.localeCompare(b.date) || (a.id - b.id))
         .map(e => {
           const a = effAmounts(e);
-          return [e.date, e.category, e.note, a.eur.toFixed(2), Math.round(a.twd), e.payment, e.payer, e.forWhom].map(esc).join(',');
+          // 未實際輸入的幣別欄位匯出時留白，不帶入系統換算後的估算值（畫面上的 ≈ 估算顯示不受影響）
+          const eurOut = (a.eurEntered && a.eur > 0) ? a.eur.toFixed(2) : '';
+          const twdOut = (a.twdEntered && a.twd > 0) ? Math.round(a.twd) : '';
+          return [e.date, e.category, e.note, eurOut, twdOut, e.payment, e.payer, e.forWhom].map(esc).join(',');
         });
       const BOM = String.fromCharCode(0xFEFF); // UTF-8 BOM，確保 Excel 開啟繁體中文不亂碼
       const csv = BOM + [headers.map(esc).join(','), ...rows].join('\r\n');
