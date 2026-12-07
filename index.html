@@ -2070,47 +2070,6 @@
       );
     }
 
-    /* ---------- 資料維護按鈕（重設示範資料／同步更新 Day 7–13 行程） ----------
-       獨立訂閱同一個 Firebase 'days' 路徑，寫入時會同步更新雲端與本機快取，
-       其他裝置的 ItineraryView 透過 onValue 監聽也會自動收到最新資料。 */
-    function DataSyncControls() {
-      const [, setDays] = useCloudState('days', seedDays);
-      const [busy, setBusy] = useState('');
-
-      const resetDemo = () => {
-        if (busy) return;
-        if (!window.confirm('確定要將「全部」行程資料重設為預設示範資料嗎？\n此動作會覆蓋目前雲端與本機上 Day 0～Day 13 的所有行程內容，且無法復原。')) return;
-        setBusy('reset');
-        setDays(seedDays());
-        setBusy('');
-      };
-
-      const syncLatest = () => {
-        if (busy) return;
-        if (!window.confirm('確定要將 Day 7（12/14）～ Day 13（12/20）更新為最新行程嗎？\nDay 0～Day 6 的內容不會被更動。')) return;
-        setBusy('sync');
-        setDays(ds => {
-          const fresh = seedDays();
-          const base = Array.isArray(ds) && ds.length >= 7 ? ds : fresh;
-          return [...base.slice(0, 7), ...fresh.slice(7, 14)];
-        });
-        setBusy('');
-      };
-
-      return (
-        <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
-          <button type="button" onClick={resetDemo} disabled={!!busy}
-            className="inline-flex items-center gap-1.5 rounded-full border border-sand-300 bg-white px-3.5 py-1.5 text-[12px] text-ink-500 hover:text-clay-600 hover:border-clay-400 hover:bg-clay-500/5 transition disabled:opacity-50">
-            <Icon name="RotateCcw" size={13} /> 重設示範資料
-          </button>
-          <button type="button" onClick={syncLatest} disabled={!!busy}
-            className="inline-flex items-center gap-1.5 rounded-full border border-sand-300 bg-white px-3.5 py-1.5 text-[12px] text-ink-500 hover:text-sage-700 hover:border-sage-400 hover:bg-sage-500/5 transition disabled:opacity-50">
-            <Icon name="RefreshCw" size={13} /> 同步更新 Day 7–13 行程
-          </button>
-        </div>
-      );
-    }
-
     /* ---------- 主框架 ---------- */
     function App() {
       const [tab, setTab] = useState('itinerary');
@@ -2176,7 +2135,6 @@
                 <span className="mx-1.5 text-sand-300">·</span>
                 <span className="inline-flex items-center gap-1"><Icon name="CloudSun" size={12} /> 天氣由 Open-Meteo 提供</span>
               </div>
-              <DataSyncControls />
             </footer>
           </div>
 
